@@ -53,11 +53,16 @@
       </div>
     </header>
 
-    <div class="container mt-3">
-      <div id="viewingAs" class="small text-muted"></div>
-    </div>
+    <main class="flex-grow-1">
+      <!-- Home page only: full-width hero under the club bar (filled in by app.js) -->
+      <div id="hero"></div>
 
-    <main id="app" class="container my-3 flex-grow-1" tabindex="-1"></main>
+      <div class="container mt-3">
+        <div id="viewingAs" class="small text-muted"></div>
+      </div>
+
+      <div id="app" class="container my-3" tabindex="-1"></div>
+    </main>
 
     <!-- Shared event / registration modal -->
     <div class="modal fade" id="eventModal" tabindex="-1" aria-hidden="true">

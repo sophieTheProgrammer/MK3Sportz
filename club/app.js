@@ -401,6 +401,27 @@
           </div></a>
         </div>`;
 
+  // Home page hero: a full-width band under the club bar (rendered into #hero, outside the
+  // page container), with the crest, text and buttons centred over it.
+  function viewHero() {
+    const [heroSolid, heroOutline] = SPORT.hero.darkText ? ["btn-dark", "btn-outline-dark"] : ["btn-brand", "btn-outline-light"];
+    const crest = BRAND.heroLogo;
+    return `
+      <section class="hero" aria-labelledby="heroTitle">
+        <div class="container text-center">
+          <img class="hero-crest mb-3" id="heroCrest" src="${esc(crest.src)}" width="${crest.width}" height="${crest.height}" alt="${esc(crest.alt)}" fetchpriority="high">
+          <h1 class="hero-title mb-2" id="heroTitle">${esc(SPORT.hero.title)}</h1>
+          <p class="lead hero-lead mx-auto mb-1">${esc(SPORT.hero.lead)}</p>
+          <p class="mb-4">${esc(SPORT.hero.sub)}</p>
+          <div class="hero-actions d-flex flex-wrap gap-2 justify-content-center">
+            <a href="#/calendar" class="btn ${heroSolid}">See the calendar</a>
+            <a href="#/classes" class="btn ${heroOutline}">All classes</a>
+            <a href="#/tournaments" class="btn ${heroOutline}">Upcoming tournaments</a>
+          </div>
+        </div>
+      </section>`;
+  }
+
   function viewHome() {
     const now = new Date();
     const nextPractice = state.events.filter((e) => e.type === "practice" && !e.cancelled && parse(e.end) >= now).sort(byStart)[0];
@@ -410,8 +431,6 @@
     const myRegs = upcomingMyRegs();
     const unread = totalUnread();
     const upT = tournaments().filter(upcoming);
-    const [heroSolid, heroOutline] = SPORT.hero.darkText ? ["btn-dark", "btn-outline-dark"] : ["btn-brand", "btn-outline-light"];
-    const crest = BRAND.heroLogo;
 
     const card = (label, href, inner, id) => `
       <div class="col-md-4">
@@ -428,22 +447,6 @@
       ${isAdmin() ? `<div class="alert alert-primary d-flex flex-wrap justify-content-between align-items-center gap-2" id="homeAdminCallout">
         <span>You're in the <strong>Admin</strong> view. Manage tournaments, practices, recognition and messages from the dashboard.</span>
         <a href="#/admin" class="btn btn-sm btn-primary">Open Admin Dashboard</a></div>` : ""}
-      <section class="hero p-4 p-md-5 mb-4">
-        <div class="d-flex flex-column flex-md-row align-items-center gap-4">
-          <img class="hero-crest order-md-2" id="heroCrest" src="${esc(crest.src)}" width="${crest.width}" height="${crest.height}" alt="${esc(crest.alt)}" fetchpriority="high">
-          <div class="flex-grow-1 text-center text-md-start">
-            <h1 class="h2 mb-2">${esc(SPORT.hero.title)}</h1>
-            <p class="lead mb-1">${esc(SPORT.hero.lead)}</p>
-            <p class="mb-3">${esc(SPORT.hero.sub)}</p>
-            <div class="d-flex flex-wrap gap-2 justify-content-center justify-content-md-start">
-              <a href="#/calendar" class="btn ${heroSolid}">See the calendar</a>
-              <a href="#/classes" class="btn ${heroOutline}">All classes</a>
-              <a href="#/tournaments" class="btn ${heroOutline}">Upcoming tournaments</a>
-            </div>
-          </div>
-        </div>
-      </section>
-
       <div class="row g-3 mb-4">
         ${nextPractice ? card("Next practice", `#/events/${esc(nextPractice.id)}`, `
           <h2 class="h5">${esc(nextPractice.title)}</h2>
@@ -1751,6 +1754,7 @@
 
   function render() {
     updateAuthControls();
+    $("#hero").empty(); // only the home page has a hero; it is filled in below
     if (!loaded) { $("#app").html('<p class="text-muted text-center py-5" id="loading">Loading club data…</p>'); return; }
     const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
     const [section, id] = parts;
@@ -1765,9 +1769,9 @@
       loadState().then(render, (err) => toast(esc(err.errors[0]), "danger"));
       return;
     }
-    let html, nav;
+    let html, nav, hero = "";
     switch (section) {
-      case undefined: case "home": html = viewHome(); nav = "home"; break;
+      case undefined: case "home": hero = viewHero(); html = viewHome(); nav = "home"; break;
       case "classes": html = id ? viewClass(id) : viewClasses(); nav = "classes"; break;
       case "tournaments": html = id ? viewTournament(id) : viewTournaments(); nav = "tournaments"; break;
       case "events": html = viewEventPage(id); nav = event(id)?.type === "tournament" ? "tournaments" : "classes"; break;
@@ -1790,6 +1794,7 @@
       }
       default: html = notFound("page"); nav = "";
     }
+    $("#hero").html(hero);
     $("#app").html(html);
     $("#navAdmin").toggleClass("d-none", !isAdmin());
     $(".club-nav .nav-link").removeClass("active").removeAttr("aria-current");

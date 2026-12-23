@@ -23,12 +23,32 @@
 .club-nav .nav-link { white-space: nowrap; color: #495057; }
 .club-nav .nav-link.active { color: var(--club-accent-ink); border-bottom-color: var(--club-accent); }
 
+/* The shared footer stretches itself with an inline `width: 100vw` (for pages where it sits in
+   a container). Here it's already a direct child of <body>, and 100vw counts the scrollbar, so
+   it would make the page scroll sideways on desktops with a classic scrollbar. */
+body > #footer > footer { width: auto !important; margin-left: 0 !important; }
+
+/* Home page hero: a full-width band under the club bar (outside the page container). The
+   academy gradient runs edge to edge and its bottom edge fades into the white page below. */
 .hero {
-  background: var(--club-hero-bg);
-  color: var(--club-hero-ink); border-radius: 1rem;
+  --hero-pad: clamp(2.5rem, 6vw, 5rem);   /* space above the crest */
+  --hero-fade: clamp(3.5rem, 9vw, 7rem);  /* depth of the fade into the page */
+  background:
+    linear-gradient(to bottom,
+      rgb(255 255 255 / 0) calc(100% - var(--hero-fade)),
+      rgb(255 255 255 / .08) calc(100% - var(--hero-fade) * .75),
+      rgb(255 255 255 / .3) calc(100% - var(--hero-fade) * .5),
+      rgb(255 255 255 / .7) calc(100% - var(--hero-fade) * .25),
+      #fff 100%),
+    var(--club-hero-bg);
+  color: var(--club-hero-ink);
+  /* the extra bottom padding keeps the buttons clear of the fade */
+  padding: var(--hero-pad) 0 calc(var(--hero-pad) * .5 + var(--hero-fade));
 }
 .hero .lead { opacity: 0.95; }
-.hero-crest { width: 120px; height: auto; flex: none; }
+.hero-title { font-size: clamp(1.75rem, 1.2rem + 2.4vw, 3rem); line-height: 1.15; text-wrap: balance; }
+.hero-lead { max-width: 46rem; text-wrap: pretty; }
+.hero-crest { display: block; margin-inline: auto; width: 120px; height: auto; }
 @media (min-width: 768px) { .hero-crest { width: 170px; } }
 
 .btn-brand { background: var(--club-accent); border-color: var(--club-accent); color: var(--club-on-accent); }
