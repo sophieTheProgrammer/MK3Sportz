@@ -22,6 +22,10 @@
   const fmtShortDate = (s) => parse(s).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const fmtTime = (s) => parse(s).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   const fmtStamp = (s) => parse(s).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  /** "4:00 – 5:30 PM" (shared AM/PM written once, in the visitor's own clock style). */
+  const fmtTimeRange = (a, b) => { try { return timeFormat.formatRange(parse(a), parse(b)); } catch (e) { return `${fmtTime(a)} – ${fmtTime(b)}`; } };
+  const isPhone = () => window.matchMedia("(max-width: 767.98px)").matches;
   const isoNow = () => new Date().toISOString();
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const escBr = (s) => esc(s).replace(/\n/g, "<br>");
@@ -40,11 +44,12 @@
   const eligibilityOf = (ev) => Core.eligibilityOf(SPORT, ev);
   document.title = SPORT.pageTitle;
   document.documentElement.dataset.sport = SPORT.id;
-  $("#clubName").text(SPORT.clubName);
+  $("#clubName, #clubMenuTitle").text(SPORT.clubName);
   $("#clubByline").text(SPORT.byline);
   // Academy artwork in the page chrome: crest next to the name (decorative there) and the tab icon.
   const BRAND = SPORT.brand;
   $("#clubLogo").attr({ src: BRAND.logo.src, srcset: BRAND.logo.srcset, sizes: "37px", alt: "" }).prop("hidden", false);
+  $("#clubMenuLogo").attr({ src: BRAND.logo.src, srcset: BRAND.logo.srcset, sizes: "33px", alt: "" }).prop("hidden", false);
   $("#favicon").attr({ href: BRAND.favicon, type: "image/png" });
   const regStatus = (ev) => window.ClubCore.regStatus(ev, { count: regCount(ev), fmtShortDate });
 
@@ -59,7 +64,8 @@
   const state = {
     role: "member", // "member" = the public site; "admin" only while the server reports an admin session
     spotlightDraft: null,
-    ui: { calMonth: ymd(new Date()).slice(0, 7), selectedDay: null, filters: { practice: true, tournament: true } },
+    // calView: "list" | "month" (unset: list on phones, month otherwise); calAge / classAge: "all" | "youth" | "adult"
+    ui: { calMonth: ymd(new Date()).slice(0, 7), selectedDay: null, filters: { practice: true, tournament: true }, calView: null, calAge: "all", classAge: "all", classVenue: "" },
     users: {}, players: [], events: [], announcements: [], registrations: [], spotlights: [], conversations: [],
   };
   let session = { admin: false, configured: false };
@@ -221,9 +227,11 @@
     t.show();
   }
   const modal = () => bootstrap.Modal.getOrCreateInstance(document.getElementById("eventModal"));
-  function showModal(title, body) {
+  /** Fill the shared dialog. `footer` holds actions that stay on screen while the body scrolls. */
+  function showModal(title, body, footer = "") {
     $("#eventModalTitle").html(title);
     $("#eventModalBody").html(body);
+    $("#eventModalFooter").html(footer).toggleClass("d-none", !footer);
     modal().show();
     // keep focus inside the dialog when its content is swapped (Esc to close keeps working)
     const first = document.querySelector("#eventModalBody input, #eventModalBody select, #eventModalBody .btn");
@@ -264,7 +272,62 @@
       <dl class="row mb-2">${rows.map(([k, v]) => `<dt class="col-sm-4 text-muted fw-normal">${k}</dt><dd class="col-sm-8">${v}</dd>`).join("")}</dl>
       <p class="mb-3 pre-wrap">${esc(ev.details || "")}</p>
       ${regControls(ev)}
+      ${addToCalendar(ev)}
       ${adminEventActions(ev)}`;
+  }
+
+  // ----- Add to calendar and subscribe (times are converted from club time to UTC for the calendar apps)
+  const CAL_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5M1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4z"/></svg>';
+  const clubTime = (local) => Core.zonedToUtc(local, SPORT.timeZone || Core.TIME_ZONE);
+  const eventPage = (ev) => `${location.origin}${location.pathname}#/${ev.type === "tournament" ? "tournaments" : "events"}/${encodeURIComponent(ev.id)}`;
+  const feedUrl = (query) => `${location.origin}${API}/calendar.ics${query ? `?${query}` : ""}`;
+  const query = (params) => Object.entries(params).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+
+  /** What "Subscribe" offers from an event: every session of its class, or all tournaments / practices. */
+  function feedFor(ev) {
+    const cls = classOf(ev);
+    if (cls) return { query: `class=${encodeURIComponent(cls.id)}`, label: `all ${cls.title} sessions` };
+    return ev.type === "tournament" ? { query: "type=tournament", label: "all tournaments" } : { query: "type=practice", label: "all practices" };
+  }
+
+  function addToCalendar(ev) {
+    if (ev.cancelled || parse(ev.end) < new Date()) return "";
+    const start = clubTime(ev.start), end = clubTime(ev.end);
+    const stamp = (d) => d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, ""); // 20261231T030000Z
+    const iso = (d) => d.toISOString().replace(/\.\d{3}Z$/, "+00:00");             // 2026-12-31T03:00:00+00:00
+    const details = `${(ev.details || "").slice(0, 600)}\n\nDetails and sign-up: ${eventPage(ev)}`.trim();
+    const where = Core.eventPlace(SPORT, ev);
+    const google = `https://calendar.google.com/calendar/render?action=TEMPLATE&dates=${stamp(start)}/${stamp(end)}&${query({ text: ev.title, details, location: where })}`;
+    const outlook = `https://outlook.live.com/calendar/0/action/compose?${query({ path: "/calendar/action/compose", rru: "addevent", subject: ev.title, startdt: iso(start), enddt: iso(end), location: where, body: details })}`;
+    const apple = `${API}/calendar.ics?event=${encodeURIComponent(ev.id)}`;
+    const feed = feedFor(ev);
+    return `<div class="mt-3" id="addToCalendar">
+        <div class="small text-muted mb-1 d-flex align-items-center gap-1">${CAL_ICON} Add to your calendar</div>
+        <div class="d-flex flex-wrap gap-2">
+          <a class="btn btn-outline-secondary px-3" href="${esc(google)}" target="_blank" rel="noopener" aria-label="Add to Google Calendar">Google</a>
+          <a class="btn btn-outline-secondary px-3" href="${esc(apple)}" aria-label="Add to Apple Calendar (calendar file)">Apple</a>
+          <a class="btn btn-outline-secondary px-3" href="${esc(outlook)}" target="_blank" rel="noopener" aria-label="Add to Outlook">Outlook</a>
+        </div>
+        <button type="button" class="btn btn-link btn-sm px-0" data-action="subscribe" data-query="${esc(feed.query)}" data-label="${esc(feed.label)}">Subscribe to ${esc(feed.label)}</button>
+      </div>`;
+  }
+
+  /** Subscribe to a calendar feed: new sessions and changes reach the visitor's own calendar. */
+  function openSubscribe(q, label) {
+    const http = feedUrl(q);
+    const webcal = http.replace(/^https?:/, "webcal:");
+    const google = `https://www.google.com/calendar/render?cid=${encodeURIComponent(webcal)}`;
+    showModal("Subscribe to the calendar", `
+      <p>Add ${esc(label)} to your own calendar. New sessions and changes then appear there by themselves; some calendar apps take a few hours to update.</p>
+      <div class="d-flex flex-wrap gap-2 mb-3">
+        <a class="btn btn-outline-secondary px-3" href="${esc(google)}" target="_blank" rel="noopener">Google Calendar</a>
+        <a class="btn btn-outline-secondary px-3" href="${esc(webcal)}">Apple Calendar or Outlook</a>
+      </div>
+      <label class="form-label small text-muted" for="feedLink">Or copy the calendar link into any calendar app</label>
+      <div class="input-group">
+        <input class="form-control" id="feedLink" value="${esc(http)}" readonly>
+        <button type="button" class="btn btn-outline-secondary" data-action="copy-input" data-target="feedLink">Copy</button>
+      </div>`);
   }
 
   function regControls(ev) {
@@ -306,7 +369,7 @@
     showModal(`Register: ${esc(ev.title)}`, `
       <p class="small text-muted mb-1">${fmtDate(ev.start)} · ${fmtTime(ev.start)} – ${fmtTime(ev.end)} · ${esc(ev.location)}</p>
       <p class="small mb-3">Open to ${esc(whoLabel[who].toLowerCase())}. No account needed.</p>
-      <form data-form="register" data-id="${esc(ev.id)}" novalidate>
+      <form data-form="register" data-id="${esc(ev.id)}" id="regForm" novalidate>
         <div class="form-errors"></div>
         <div class="mb-3">
           <label class="form-label" for="regName">Participant's full name</label>
@@ -351,20 +414,19 @@
           <label class="form-check-label" for="regAgree">I agree to the club code of conduct and waiver (sample).</label>
           <div class="invalid-feedback">Please accept to continue.</div>
         </div>
-        ${ev.fee ? `<p class="small text-muted">Entry fee ${esc(ev.fee)} is collected separately (demo — no payment is taken).</p>` : ""}
-        <div class="d-flex gap-2">
-          <button type="submit" class="btn btn-brand">Confirm registration</button>
-          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-        </div>
-      </form>`);
+        ${ev.fee ? `<p class="small text-muted mb-0">Entry fee ${esc(ev.fee)} is collected separately (demo — no payment is taken).</p>` : ""}
+      </form>`, `
+      <button type="button" class="btn btn-outline-secondary px-3" data-bs-dismiss="modal">Cancel</button>
+      <button type="submit" form="regForm" class="btn btn-brand flex-grow-1">Confirm registration</button>`);
   }
 
   async function submitRegister(form) {
     const ev = event(form.dataset.id);
     form.classList.add("was-validated");
-    if (!form.checkValidity() || !ev) return;
+    if (!form.checkValidity() || !ev) { form.querySelector(":invalid")?.focus(); return; } // Confirm may be far below the field
     const fd = new FormData(form);
-    const btn = form.querySelector("[type=submit]");
+    // the Confirm button sits in the dialog footer, outside the form (linked by its form attribute)
+    const btn = form.querySelector("[type=submit]") || document.querySelector(`[type=submit][form="${form.id}"]`);
     btn.disabled = true;
     let out;
     try {
@@ -412,7 +474,7 @@
           <img class="hero-crest mb-3" id="heroCrest" src="${esc(crest.src)}" width="${crest.width}" height="${crest.height}" alt="${esc(crest.alt)}" fetchpriority="high">
           <h1 class="hero-title mb-2" id="heroTitle">${esc(SPORT.hero.title)}</h1>
           <p class="lead hero-lead mx-auto mb-1">${esc(SPORT.hero.lead)}</p>
-          <p class="mb-4">${esc(SPORT.hero.sub)}</p>
+          <p class="mb-3">${esc(SPORT.hero.sub)}</p>
           <div class="hero-actions d-flex flex-wrap gap-2 justify-content-center">
             <a href="#/calendar" class="btn ${heroSolid}">See the calendar</a>
             <a href="#/classes" class="btn ${heroOutline}">All classes</a>
@@ -422,10 +484,77 @@
       </section>`;
   }
 
-  function viewHome() {
+  // ----- Home page "Coming up": events open for registration first, then the next regular sessions
+  const eventHref = (e) => `#/${e.type === "tournament" ? "tournaments" : "events"}/${esc(e.id)}`;
+  function dateBlock(e) {
+    const d = parse(e.start);
+    return `<div class="date-block ${e.type}" aria-hidden="true">
+        <div class="m">${d.toLocaleDateString(undefined, { month: "short" }).toUpperCase()}</div>
+        <div class="d">${d.getDate()}</div>
+        <div class="w">${d.toLocaleDateString(undefined, { weekday: "short" })}</div>
+      </div>`;
+  }
+
+  function comingUpCard() {
     const now = new Date();
-    const nextPractice = state.events.filter((e) => e.type === "practice" && !e.cancelled && parse(e.end) >= now).sort(byStart)[0];
-    const nextTournament = tournaments().filter(upcoming)[0];
+    const live = state.events.filter((e) => !e.cancelled && parse(e.end) >= now).sort(byStart);
+    const isOpen = (e) => regStatus(e).open;
+    // Only what is open right now: the next open tournament and the next open sign-up session.
+    const openNow = [
+      live.find((e) => e.type === "tournament" && isOpen(e)),
+      live.find((e) => e.type === "practice" && e.requiresRegistration && isOpen(e)),
+    ].filter(Boolean).sort(byStart);
+    // Then the next practices (sign-up sessions only while sign-up is open).
+    const next = live.filter((e) => e.type === "practice" && !openNow.includes(e) && (!e.requiresRegistration || isOpen(e))).slice(0, 3);
+    const row = (e) => {
+      const rs = regStatus(e);
+      const label = `${esc(e.title)}, ${fmtDate(e.start)}`;
+      return `<div class="list-group-item px-0 py-3 coming-row">
+          ${dateBlock(e)}
+          <div class="flex-grow-1 min-w-0">
+            <div class="fw-semibold"><a href="${eventHref(e)}" class="text-body text-decoration-none">${esc(e.title)}</a></div>
+            <div class="small text-muted"><span class="visually-hidden">${fmtDate(e.start)}, </span>${fmtTime(e.start)} – ${fmtTime(e.end)} · ${esc(e.location)}</div>
+            <div class="mt-1 d-flex flex-wrap gap-1">${typeBadge(e)}${e.requiresRegistration ? `<span class="badge ${rs.cls}">${esc(rs.label)}</span>` : ""}${e.sample ? sampleTag : ""}</div>
+          </div>
+          ${rs.open && !isAdmin()
+            ? `<button type="button" class="btn btn-brand px-3 flex-shrink-0" data-action="open-register" data-id="${esc(e.id)}" aria-label="Register for ${label}">Register</button>`
+            : `<a href="${eventHref(e)}" class="btn btn-outline-secondary px-3 flex-shrink-0" aria-label="Details for ${label}">Details</a>`}
+        </div>`;
+    };
+    const group = (title, list) => (list.length
+      ? `<h3 class="text-uppercase small text-muted fw-semibold mt-3 mb-0">${title}</h3><div class="list-group list-group-flush">${list.map(row).join("")}</div>`
+      : "");
+    return `<section class="card shadow-sm h-100" id="comingUp" aria-labelledby="comingUpTitle"><div class="card-body pb-1">
+        <div class="d-flex justify-content-between align-items-baseline gap-2">
+          <h2 class="h5 mb-0" id="comingUpTitle">Coming up</h2>
+          <a href="#/calendar" class="small">Full calendar →</a>
+        </div>
+        ${group("Open for registration", openNow)}
+        ${group("Next sessions", next)}
+        ${openNow.length || next.length ? "" : '<p class="text-muted small mt-3">Nothing is scheduled right now. <a href="#/calendar">See the calendar</a> for later dates.</p>'}
+      </div></section>`;
+  }
+
+  // ----- Home page guide for first-time families (wording per sport, in club/sports/<sport>.js)
+  function startHere() {
+    if (!SPORT.startHere || isAdmin()) return "";
+    return `<section class="card border-0 mb-4 start-here" id="startHere" aria-labelledby="startHereTitle"><div class="card-body p-4">
+        <h2 class="h5 mb-3" id="startHereTitle">New to the academy? Start here</h2>
+        <ol class="row g-4 list-unstyled mb-0">
+          ${SPORT.startHere.map((st, i) => `
+          <li class="col-md-4"><div class="d-flex gap-3">
+            <span class="step-num" aria-hidden="true">${i + 1}</span>
+            <div>
+              <h3 class="h6 mb-1">${esc(st.title)}</h3>
+              <p class="small text-muted mb-2">${esc(st.text)}</p>
+              <a href="${esc(st.href)}" class="btn btn-outline-secondary px-3">${esc(st.cta)}</a>
+            </div>
+          </div></li>`).join("")}
+        </ol>
+      </div></section>`;
+  }
+
+  function viewHome() {
     const latest = [...state.announcements].sort((a, b) => parse(b.createdAt) - parse(a.createdAt))[0];
     const latestSpot = [...state.spotlights].sort((a, b) => parse(b.publishedAt) - parse(a.publishedAt))[0];
     const myRegs = upcomingMyRegs();
@@ -433,37 +562,28 @@
     const upT = tournaments().filter(upcoming);
 
     const card = (label, href, inner, id) => `
-      <div class="col-md-4">
         <div class="card h-100 shadow-sm card-hover position-relative" id="${id}">
           <div class="card-body">
             <div class="text-uppercase small text-muted fw-semibold mb-2">${label}</div>
             ${inner}
             <a href="${href}" class="stretched-link small">View full details →</a>
           </div>
-        </div>
-      </div>`;
+        </div>`;
 
     return `
       ${isAdmin() ? `<div class="alert alert-primary d-flex flex-wrap justify-content-between align-items-center gap-2" id="homeAdminCallout">
         <span>You're in the <strong>Admin</strong> view. Manage tournaments, practices, recognition and messages from the dashboard.</span>
         <a href="#/admin" class="btn btn-sm btn-primary">Open Admin Dashboard</a></div>` : ""}
       <div class="row g-3 mb-4">
-        ${nextPractice ? card("Next practice", `#/events/${esc(nextPractice.id)}`, `
-          <h2 class="h5">${esc(nextPractice.title)}</h2>
-          <p class="mb-1">${fmtDate(nextPractice.start)}</p>
-          <p class="mb-1">${fmtTime(nextPractice.start)} – ${fmtTime(nextPractice.end)}</p>
-          <p class="text-muted mb-2">${esc(nextPractice.location)}</p>`, "homeNextPractice") : ""}
-        ${nextTournament ? card("Next tournament", `#/tournaments/${esc(nextTournament.id)}`, `
-          <h2 class="h5">${esc(nextTournament.title)} ${nextTournament.sample ? sampleTag : ""}</h2>
-          <p class="mb-1">${fmtDate(nextTournament.start)}</p>
-          <p class="text-muted mb-1">${esc(nextTournament.location)}</p>
-          <p class="mb-2">${statusBadge(nextTournament)}</p>`, "homeNextTournament") : ""}
-        ${latest ? card("Latest announcement", `#/announcements/${esc(latest.id)}`, `
+        <div class="${latest ? "col-lg-8" : "col-12"}">${comingUpCard()}</div>
+        ${latest ? `<div class="col-lg-4">${card("Latest announcement", `#/announcements/${esc(latest.id)}`, `
           <span class="badge ${catMeta[latest.category].cls} mb-2">${catMeta[latest.category].label}</span>
           <h2 class="h5">${esc(latest.title)}</h2>
           <p class="small text-muted mb-1">${esc(user(latest.authorId).name)} · ${fmtStamp(latest.createdAt)}</p>
-          <p class="mb-2 text-truncate">${esc(latest.body)}</p>`, "homeLatestAnnouncement") : ""}
+          <p class="mb-2 text-truncate">${esc(latest.body)}</p>`, "homeLatestAnnouncement")}</div>` : ""}
       </div>
+
+      ${startHere()}
 
       <h2 class="h5 mb-3">Explore the club</h2>
       <div class="row g-3" id="homeSections">
@@ -560,10 +680,77 @@
     return c.enrollment === "soon" ? "Not scheduled yet" : c.prefix ? "No upcoming sessions" : "Scheduled individually";
   }
 
+  // ----- Age-group and venue filters (classes and calendar). A class's age group is its sign-up
+  // eligibility in club/sports/<sport>.js: "junior", "adult" or "all".
+  const AGE_GROUPS = [["all", "All ages"], ["youth", "Youth"], ["adult", "Adults"]];
+  const ageGroup = (v) => (AGE_GROUPS.some(([k]) => k === v) ? v : "all");
+  const ageMatches = (group, eligibility) => (group === "youth" ? eligibility !== "adult" : group === "adult" ? eligibility !== "junior" : true);
+  const classEligibility = (c) => (CLASS_DEFAULTS[c.id] || {}).eligibility || "all";
+  // Real venues only (not "To be announced", "Shared with qualified players", "By appointment")
+  const classVenues = () => [...new Set(CLASSES.map((c) => c.location).filter((v) => v && !/announced|shared|appointment/i.test(v)))];
+
+  /** Classes page: one week of regular sessions, built from the next two weeks of the calendar. */
+  function weeklySchedule(matchClass, venue, age) {
+    const from = startOfDay(new Date()), until = addDays(from, 14);
+    const matches = (e) => { const c = classOf(e); return c ? matchClass(c) : ageMatches(age, eligibilityOf(e)) && (!venue || e.location === venue); };
+    const days = [[], [], [], [], [], [], []];
+    const seen = new Set();
+    state.events
+      .filter((e) => e.type === "practice" && !e.cancelled && parse(e.start) >= from && parse(e.start) < until && matches(e))
+      .sort(byStart)
+      .forEach((e) => {
+        const day = parse(e.start).getDay();
+        const key = `${day}|${classOf(e)?.id || e.title}|${e.start.slice(11)}|${e.end.slice(11)}`; // one tile per weekly slot
+        if (seen.has(key)) return;
+        seen.add(key);
+        days[day].push(e);
+      });
+    const slot = (e) => {
+      const c = classOf(e);
+      const inner = `<div class="fw-semibold">${fmtTimeRange(e.start, e.end)}</div><div>${esc(e.title)}</div>
+        <div class="text-muted">${esc(e.location)}</div>${e.requiresRegistration ? '<div class="signup mt-1">Sign up per session</div>' : ""}`;
+      return c
+        ? `<a class="week-slot" href="#/classes/${esc(c.id)}">${inner}</a>`
+        : `<a class="week-slot" href="${eventHref(e)}">${inner}</a>`;
+    };
+    const total = days.reduce((n, d) => n + d.length, 0);
+    const names = [0, 1, 2, 3, 4, 5, 6].map((d) => addDays(from, (d - from.getDay() + 7) % 7));
+    const dow = (d) => names[d].toLocaleDateString(undefined, { weekday: "short" });
+    return `<section class="card shadow-sm mb-4" id="weeklySchedule" aria-labelledby="weeklyTitle"><div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-3">
+          <h2 class="h5 mb-0" id="weeklyTitle">Weekly schedule</h2>
+          <span class="small text-muted">Private lessons by appointment · <a href="#/calendar">Dates and changes on the calendar</a></span>
+        </div>
+        ${total ? `<div class="week-grid">
+          ${[1, 2, 3, 4, 5, 6, 0].map((d) => `<div class="week-day ${days[d].length ? "" : "empty"}">
+            <div class="week-dow">${dow(d)}</div>
+            <div>${days[d].sort((a, b) => (a.start.slice(11) < b.start.slice(11) ? -1 : 1)).map(slot).join("") || '<div class="small text-muted">No sessions</div>'}</div>
+          </div>`).join("")}
+        </div>` : '<p class="text-muted small mb-0">No regular sessions in the next two weeks match these filters.</p>'}
+      </div></section>`;
+  }
+
   function viewClasses() {
+    const age = ageGroup(state.ui.classAge);
+    const venues = classVenues();
+    const venue = venues.includes(state.ui.classVenue) ? state.ui.classVenue : "";
+    const matchClass = (c) => ageMatches(age, classEligibility(c)) && (!venue || c.location === venue);
+    const shown = CLASSES.filter(matchClass);
     return pageHeader("Classes", "Every group practice, lesson and open-play program. Class sessions also appear on the club calendar.") + `
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-3" id="classFilters">
+        <div class="d-flex flex-wrap gap-2" role="group" aria-label="Age group">
+          ${AGE_GROUPS.map(([k, label]) => `<button type="button" class="btn rounded-pill px-3 ${k === age ? "btn-brand" : "btn-outline-secondary"}" id="classAge-${k}" aria-pressed="${k === age}" data-action="class-age" data-class-age="${k}">${label}</button>`).join("")}
+        </div>
+        <select class="form-select filter-select" id="classVenue" data-ui="classVenue" aria-label="Venue">
+          <option value="">All venues</option>
+          ${venues.map((v) => `<option value="${esc(v)}" ${v === venue ? "selected" : ""}>${esc(v)}</option>`).join("")}
+        </select>
+      </div>
+      ${weeklySchedule(matchClass, venue, age)}
+      <p class="small text-muted mb-2" id="classCount">${shown.length === CLASSES.length ? `Showing all ${CLASSES.length} classes` : `Showing ${shown.length} of ${CLASSES.length} classes`}</p>
       <div class="row g-3" id="classList">
-        ${CLASSES.map((c) => { const st = classStatus(c); return `
+        ${shown.length ? "" : `<div class="col-12"><p class="text-muted">No classes match these filters. <button type="button" class="btn btn-link px-0 align-baseline" data-action="class-filters-clear">Show all classes</button></p></div>`}
+        ${shown.map((c) => { const st = classStatus(c); return `
           <div class="col-12">
             <div class="card shadow-sm class-card" data-class="${esc(c.id)}">
               <div class="card-body">
@@ -613,7 +800,7 @@
         <div class="col-lg-5">
           <h2 class="h5">Upcoming sessions</h2>
           ${sessions.length
-            ? `<div class="d-grid gap-2" id="classSessions">${sessions.map(agendaItem).join("")}</div>
+            ? `<div class="d-grid gap-2" id="classSessions">${sessions.map((e) => agendaItem(e)).join("")}</div>
                <button class="btn btn-link px-0 mt-2" data-action="goto-calendar" data-id="${esc(sessions[0].id)}">View all on calendar →</button>`
             : `<p class="text-muted small">${c.enrollment === "soon" ? "Sessions haven't been scheduled yet." : c.prefix ? "No upcoming sessions." : "This class isn't on the public calendar — sessions are arranged with staff."}</p>`}
           ${isAdmin() ? `<div><a href="#/admin/practices/new/${esc(c.id)}" class="btn btn-sm btn-outline-primary mt-2">Schedule a session</a></div>` : ""}
@@ -704,54 +891,93 @@
       </section>`;
   }
 
-  // ----- Calendar
+  // ----- Calendar: a list that starts today (the default on phones) or the month grid
+  let calShowEarlier = false; // "Show N earlier events" in the current month (this visit only)
+  const calView = () => (state.ui.calView === "list" || state.ui.calView === "month" ? state.ui.calView : isPhone() ? "list" : "month");
+
   function viewCalendar() {
     const [y, m] = state.ui.calMonth.split("-").map(Number);
     const first = new Date(y, m - 1, 1);
     const gridStart = addDays(first, -first.getDay());
     const f = state.ui.filters;
-    const shown = state.events.filter((e) => f[e.type]);
-    const todayKey = ymd(new Date());
+    const age = ageGroup(state.ui.calAge);
+    const view = calView();
+    const now = new Date();
+    const shown = state.events.filter((e) => f[e.type] && ageMatches(age, eligibilityOf(e)));
+    const todayKey = ymd(now);
     const byDay = {};
     shown.forEach((e) => { const k = e.start.slice(0, 10); (byDay[k] = byDay[k] || []).push(e); });
     Object.values(byDay).forEach((l) => l.sort(byStart));
 
     let cells = "";
-    for (let i = 0; i < 42; i++) {
-      const d = addDays(gridStart, i);
-      const k = ymd(d);
-      if (i >= 35 && d.getMonth() !== m - 1) break;
-      const evs = byDay[k] || [];
-      const cls = ["cal-cell", d.getMonth() !== m - 1 ? "other-month" : "", k === todayKey ? "today" : "", state.ui.selectedDay === k ? "selected" : ""].join(" ");
-      cells += `<div class="${cls}" data-action="select-day" data-day="${k}" role="button" tabindex="0" aria-label="${d.toDateString()}, ${evs.length} events">
-        <span class="cal-daynum">${d.getDate()}</span>
-        ${evs.map((e) => `<button type="button" class="cal-chip ${e.type} ${e.cancelled ? "cancelled" : ""}" data-action="open-event" data-id="${esc(e.id)}" title="${esc(e.title)}">${fmtTime(e.start).replace(":00", "")} ${esc(e.title)}</button>`).join("")}
-        <span class="cal-dots">${evs.map((e) => `<span class="cal-dot ${e.type} ${e.cancelled ? "cancelled" : ""}"></span>`).join("")}</span>
-      </div>`;
+    if (view === "month") {
+      for (let i = 0; i < 42; i++) {
+        const d = addDays(gridStart, i);
+        const k = ymd(d);
+        if (i >= 35 && d.getMonth() !== m - 1) break;
+        const evs = byDay[k] || [];
+        const cls = ["cal-cell", d.getMonth() !== m - 1 ? "other-month" : "", k === todayKey ? "today" : "", state.ui.selectedDay === k ? "selected" : ""].join(" ");
+        cells += `<div class="${cls}" data-action="select-day" data-day="${k}" role="button" tabindex="0" aria-label="${d.toDateString()}, ${evs.length} events">
+          <span class="cal-daynum">${d.getDate()}</span>
+          ${evs.map((e) => `<button type="button" class="cal-chip ${e.type} ${e.cancelled ? "cancelled" : ""}" data-action="open-event" data-id="${esc(e.id)}" title="${esc(e.title)}">${fmtTime(e.start).replace(":00", "")} ${esc(e.title)}</button>`).join("")}
+          <span class="cal-dots">${evs.map((e) => `<span class="cal-dot ${e.type} ${e.cancelled ? "cancelled" : ""}"></span>`).join("")}</span>
+        </div>`;
+      }
     }
 
+    // The list: a picked day (month view), or the month from today on, with earlier events one tap away.
+    const monthName = first.toLocaleDateString(undefined, { month: "long" });
     const monthEvents = shown.filter((e) => e.start.startsWith(state.ui.calMonth)).sort(byStart);
-    const agenda = state.ui.selectedDay && state.ui.selectedDay.startsWith(state.ui.calMonth)
+    const dayPicked = view === "month" && state.ui.selectedDay && state.ui.selectedDay.startsWith(state.ui.calMonth);
+    const isThisMonth = state.ui.calMonth === todayKey.slice(0, 7);
+    const ended = isThisMonth ? monthEvents.filter((e) => parse(e.end) < now) : [];
+    const agenda = dayPicked
       ? shown.filter((e) => e.start.startsWith(state.ui.selectedDay)).sort(byStart)
-      : monthEvents;
-    const agendaTitle = state.ui.selectedDay && state.ui.selectedDay.startsWith(state.ui.calMonth)
-      ? `Events on ${fmtDate(state.ui.selectedDay + "T12:00")} <button class="btn btn-sm btn-link" data-action="clear-day">Show whole month</button>`
-      : "Events this month";
+      : monthEvents.filter((e) => calShowEarlier || !ended.includes(e));
+    const tomorrowKey = ymd(addDays(now, 1));
+    const dayTitle = (k) => `${k === todayKey ? "Today · " : k === tomorrowKey ? "Tomorrow · " : ""}${parse(`${k}T12:00`).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })}`;
+    const groups = [];
+    agenda.forEach((e) => { const k = e.start.slice(0, 10); const g = groups[groups.length - 1]; if (g && g.key === k) g.events.push(e); else groups.push({ key: k, events: [e] }); });
+    const earlierBtn = !dayPicked && ended.length
+      ? `<button type="button" class="btn btn-link px-0" data-action="cal-earlier" aria-expanded="${calShowEarlier}">${calShowEarlier
+        ? "Hide earlier events"
+        : `Show ${ended.length} earlier event${ended.length === 1 ? "" : "s"} in ${esc(monthName)}`}</button>`
+      : "";
+    const empty = `<p class="text-muted small">${isThisMonth && ended.length && !dayPicked ? `No more events in ${esc(monthName)} match your filters.` : "No events match your filters."}
+      ${view === "list" && !dayPicked ? '<button type="button" class="btn btn-link btn-sm px-1 align-baseline" data-action="cal-next">See next month</button>' : ""}</p>`;
+    const list = dayPicked
+      ? `<div class="d-grid gap-2">${agenda.map((e) => agendaItem(e, { showDate: false })).join("")}</div>`
+      : groups.map((g) => `<h3 class="h6 mt-3 mb-2">${dayTitle(g.key)}</h3><div class="d-grid gap-2">${g.events.map((e) => agendaItem(e, { showDate: false })).join("")}</div>`).join("");
+    const agendaTitle = dayPicked
+      ? `<h3 class="h6 mt-4 mb-2">Events on ${fmtDate(`${state.ui.selectedDay}T12:00`)} <button class="btn btn-sm btn-link" data-action="clear-day">Show whole month</button></h3>`
+      : view === "month" ? '<h3 class="h6 mt-4 mb-0">Events this month</h3>' : "";
 
-    return pageHeader("Calendar &amp; Registration", "Practices and tournaments in one place. Tap an event for time, location and sign-up.",
-      isAdmin() ? '<a href="#/admin/practices/new" class="btn btn-sm btn-outline-primary">Schedule a practice</a>' : "") + `
+    // Subscribe to what the switches show: everything, or only practices / only tournaments.
+    const feed = f.practice && !f.tournament ? ["type=practice", "all practices"] : f.tournament && !f.practice ? ["type=tournament", "all tournaments"] : ["", "the club calendar"];
+    const subscribeBtn = (cls, label) => `<button type="button" class="btn btn-outline-secondary gap-2 ${cls}" data-action="subscribe" data-query="${feed[0]}" data-label="${feed[1]}">${CAL_ICON} ${label}</button>`;
+    const actionsHtml = `<div class="d-flex flex-wrap gap-2">
+        ${subscribeBtn("d-none d-md-inline-flex", "Subscribe")}
+        ${isAdmin() ? '<a href="#/admin/practices/new" class="btn btn-outline-primary">Schedule a practice</a>' : ""}
+      </div>`;
+    const viewBtn = (v, label) => `<button type="button" class="btn px-3 ${view === v ? "btn-brand" : "btn-outline-secondary"}" id="calView-${v}" aria-pressed="${view === v}" data-action="cal-view" data-view="${v}">${label}</button>`;
+
+    return pageHeader("Calendar &amp; Registration", "Practices and tournaments in one place. Tap an event for time, location and sign-up.", actionsHtml) + `
       <div class="row g-4">
         <div class="col-lg-8">
           <div class="card shadow-sm">
             <div class="card-body">
-              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
-                <div class="d-flex align-items-center gap-1">
-                  <button class="btn btn-sm btn-outline-secondary" data-action="cal-prev" aria-label="Previous month">‹</button>
-                  <h2 class="h5 mb-0 mx-2" id="calMonthLabel" style="min-width: 9.5rem; text-align:center">${first.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2>
-                  <button class="btn btn-sm btn-outline-secondary" data-action="cal-next" aria-label="Next month">›</button>
-                  <button class="btn btn-sm btn-link" data-action="cal-today">Today</button>
+              <div class="d-flex flex-wrap align-items-center gap-2 ${view === "month" ? "mb-3" : ""}">
+                <div class="d-flex align-items-center gap-1 me-auto">
+                  <button class="btn btn-outline-secondary btn-square px-0" data-action="cal-prev" aria-label="Previous month">‹</button>
+                  <h2 class="h5 mb-0 mx-1 cal-month-label" id="calMonthLabel">${first.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h2>
+                  <button class="btn btn-outline-secondary btn-square px-0" data-action="cal-next" aria-label="Next month">›</button>
+                  <button class="btn btn-link px-2" data-action="cal-today">Today</button>
                 </div>
-                <div class="d-flex gap-3" role="group" aria-label="Filters">
+                <div class="btn-group" role="group" aria-label="Calendar view">${viewBtn("list", "List")}${viewBtn("month", "Month")}</div>
+                <select class="form-select filter-select" id="calAge" data-ui="calAge" aria-label="Age group">
+                  ${AGE_GROUPS.map(([k, label]) => `<option value="${k}" ${k === age ? "selected" : ""}>${label}</option>`).join("")}
+                </select>
+                <div class="d-flex gap-3 ms-1" role="group" aria-label="Filters">
                   <div class="form-check form-switch mb-0">
                     <input class="form-check-input" type="checkbox" id="fPractice" data-filter="practice" ${f.practice ? "checked" : ""}>
                     <label class="form-check-label" for="fPractice"><span class="cal-dot practice me-1"></span>Practices</label>
@@ -762,16 +988,18 @@
                   </div>
                 </div>
               </div>
-              <div class="cal-grid">
+              ${view === "month" ? `<div class="cal-grid">
                 ${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((d) => `<div class="cal-dow">${d}</div>`).join("")}
                 ${cells}
-              </div>
+              </div>` : ""}
             </div>
           </div>
 
-          <h3 class="h6 mt-4 mb-2">${agendaTitle}</h3>
-          <div class="d-grid gap-2" id="agenda">
-            ${agenda.map(agendaItem).join("") || '<p class="text-muted small">No events match your filters.</p>'}
+          ${agendaTitle}
+          <div id="agenda" class="${view === "list" ? "mt-2" : ""}">
+            ${earlierBtn}
+            ${agenda.length ? list : empty}
+            <div class="d-md-none mt-3">${subscribeBtn("", "Subscribe to this calendar")}</div>
           </div>
         </div>
         <div class="col-lg-4">
@@ -780,15 +1008,26 @@
       </div>`;
   }
 
-  function agendaItem(e) {
-    return `<button type="button" class="card agenda-item ${e.type} ${e.cancelled ? "cancelled" : ""} text-start card-hover" data-action="open-event" data-id="${esc(e.id)}">
-      <div class="card-body py-2 w-100">
-        <div class="d-flex justify-content-between gap-2 flex-wrap">
-          <strong class="${e.cancelled ? "text-decoration-line-through" : ""}">${esc(e.title)}</strong>
-          <span>${e.rescheduledFrom && !e.cancelled ? '<span class="badge text-bg-warning me-1">Rescheduled</span>' : ""}${e.cancelled ? '<span class="badge text-bg-dark">Cancelled</span>' : e.requiresRegistration ? statusBadge(e) : ""}</span>
+  /** One event in a list. The name opens the event; open events get a Register button. */
+  function agendaItem(e, { showDate = true } = {}) {
+    const canRegister = !isAdmin() && !e.cancelled && regStatus(e).open;
+    const mine = !isAdmin() && regsFor(e.id).length > 0;
+    const badges = [
+      e.rescheduledFrom && !e.cancelled ? '<span class="badge text-bg-warning">Rescheduled</span>' : "",
+      e.cancelled ? '<span class="badge text-bg-dark">Cancelled</span>' : e.requiresRegistration ? statusBadge(e) : "",
+      mine && !e.cancelled ? '<span class="badge text-bg-light border text-success-emphasis">✓ Registered</span>' : "",
+    ].filter(Boolean).join(" ");
+    return `<div class="card agenda-item ${e.type} ${e.cancelled ? "cancelled" : ""} card-hover">
+      <div class="card-body py-2 d-flex align-items-center gap-2">
+        <div class="flex-grow-1 min-w-0">
+          <div class="d-flex justify-content-between gap-2 flex-wrap">
+            <button type="button" class="agenda-open stretched-link ${e.cancelled ? "text-decoration-line-through" : ""}" data-action="open-event" data-id="${esc(e.id)}">${esc(e.title)}</button>
+            ${badges ? `<span>${badges}</span>` : ""}
+          </div>
+          <div class="small text-muted">${showDate ? `${fmtDate(e.start)} · ` : `<span class="visually-hidden">${fmtDate(e.start)}, </span>`}${fmtTime(e.start)} – ${fmtTime(e.end)} · ${esc(e.location)}</div>
         </div>
-        <div class="small text-muted">${fmtDate(e.start)} · ${fmtTime(e.start)} – ${fmtTime(e.end)} · ${esc(e.location)}</div>
-      </div></button>`;
+        ${canRegister ? `<button type="button" class="btn btn-brand px-3 flex-shrink-0 position-relative z-2" data-action="open-register" data-id="${esc(e.id)}" aria-label="Register for ${esc(e.title)}, ${fmtDate(e.start)}">Register</button>` : ""}
+      </div></div>`;
   }
 
   function upcomingMyRegs() {
@@ -1723,15 +1962,17 @@
   // ---------------------------------------------------------------- router
   function updateNavBadge() {
     const n = totalUnread();
-    $("#navUnread").text(n).toggleClass("d-none", !n).attr("aria-label", `${n} unread messages`);
+    $(".nav-unread").text(n).toggleClass("d-none", !n).attr("aria-label", `${n} unread messages`);
   }
 
+  // The same controls appear in the club bar (desktop), the club menu (phones) and the footer.
   function updateAuthControls() {
-    $("#viewSwitch").toggleClass("d-none", !session.admin);
-    $("#roleSwitch").val(isAdmin() ? "admin" : "member");
-    $("#adminSignInBtn").toggleClass("d-none", !!session.admin);
-    $("#signOutBtn").toggleClass("d-none", !session.admin);
-    $("#resetBtn").toggleClass("d-none", !isAdmin());
+    $(".view-switch").toggleClass("d-none", !session.admin);
+    $(".role-switch").val(isAdmin() ? "admin" : "member");
+    $(".admin-sign-in-link").toggleClass("d-none", !!session.admin);
+    $(".sign-out-btn").toggleClass("d-none", !session.admin);
+    $(".reset-btn").toggleClass("d-none", !isAdmin());
+    $(".visitor-cta").toggleClass("d-none", isAdmin()); // Register buttons in the bar and menu
   }
 
   /** Private links: remember a conversation key, or open coaching notes shared with a family. */
@@ -1796,9 +2037,10 @@
     }
     $("#hero").html(hero);
     $("#app").html(html);
-    $("#navAdmin").toggleClass("d-none", !isAdmin());
-    $(".club-nav .nav-link").removeClass("active").removeAttr("aria-current");
-    const activeTab = $(`.club-nav [data-nav="${nav}"]`).addClass("active").attr("aria-current", "page")[0];
+    $(".nav-admin-link").toggleClass("d-none", !isAdmin());
+    $("[data-nav]").removeClass("active").removeAttr("aria-current"); // section tabs and the club menu
+    if (nav) $(`[data-nav="${nav}"]`).addClass("active").attr("aria-current", "page");
+    const activeTab = $(`.club-nav [data-nav="${nav}"]`)[0];
     if (activeTab) { const bar = activeTab.parentElement; bar.scrollLeft = activeTab.offsetLeft - (bar.clientWidth - activeTab.offsetWidth) / 2; }
     $("#viewingAs").html(isAdmin()
       ? `Signed in as <strong>${esc(session.name)}</strong> <span class="d-none d-sm-inline">(${esc(session.email)})</span> — Club Admin`
@@ -1817,12 +2059,18 @@
     "clear-day": () => { state.ui.selectedDay = null; save(); render(); },
     "cal-prev": () => shiftMonth(-1),
     "cal-next": () => shiftMonth(1),
-    "cal-today": () => { state.ui.calMonth = ymd(new Date()).slice(0, 7); state.ui.selectedDay = null; save(); render(); },
+    "cal-today": () => { state.ui.calMonth = ymd(new Date()).slice(0, 7); state.ui.selectedDay = null; calShowEarlier = false; save(); render(); },
+    "cal-view": (el) => { state.ui.calView = el.dataset.view; calShowEarlier = false; save(); rerender(el.id); },
+    "cal-earlier": () => { calShowEarlier = !calShowEarlier; rerender(); },
     "goto-calendar": (el) => {
       const ev = event(el.dataset.id);
       state.ui.calMonth = ev.start.slice(0, 7); state.ui.selectedDay = ev.start.slice(0, 10);
+      state.ui.calView = "month"; // the month grid with that day picked
       state.ui.filters[ev.type] = true; save(); go("#/calendar");
     },
+    "class-age": (el) => { state.ui.classAge = el.dataset.classAge; save(); rerender(el.id); },
+    "class-filters-clear": () => { state.ui.classAge = "all"; state.ui.classVenue = ""; save(); rerender("classAge-all"); },
+    subscribe: (el) => openSubscribe(el.dataset.query || "", el.dataset.label || "the club calendar"),
     "cancel-reg": async (el) => {
       const r = state.registrations.find((x) => x.id === el.dataset.id);
       if (!r || !confirm(`Cancel ${r.participant.name}'s registration for ${event(r.eventId)?.title}?`)) return;
@@ -1892,7 +2140,14 @@
     const d = new Date(y, m - 1 + delta, 1);
     state.ui.calMonth = ymd(d).slice(0, 7);
     state.ui.selectedDay = null;
+    calShowEarlier = false;
     save(); render();
+  }
+
+  /** Re-render after a filter change and keep keyboard focus on the control that was used. */
+  function rerender(focusId) {
+    render();
+    if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true });
   }
 
   const forms = {
@@ -2015,8 +2270,30 @@
   function loadSharedComponents() {
     // Reuse the site's shared navbar and footer. The footer component bundles its own
     // Bootstrap <script>; strip it since this page already loads Bootstrap once.
-    $.get("/components/navbar.html", (h) => $("#navbar").html(h));
-    $.get("/components/footer.html", (h) => $("#footer").html(h.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<\/?(body|html)>/gi, "")));
+    $.get("/components/navbar.html", (h) => { $("#navbar").html(h); fillSiteMenu(); });
+    $.get("/components/footer.html", (h) => {
+      $("#footer").html(h.replace(/<script[\s\S]*?<\/script>/gi, "").replace(/<\/?(body|html)>/gi, ""));
+      // Staff sign-in as a quiet footer link (the club bar's button is for visitors)
+      $("#footer footer .text-center").append(`<p class="mb-0 mt-2 small admin-sign-in-link ${session.admin ? "d-none" : ""}"><a href="admin-sign-in.html" class="link-light link-opacity-75">Staff: Admin Sign In</a></p>`);
+    });
+  }
+
+  /** "More from MK3 Sportz" in the club menu: the site navbar's links (one source for both). */
+  function fillSiteMenu() {
+    const here = `/${SPORT.id}/`;
+    const seen = new Set([here, "#"]);
+    const links = [];
+    const brand = document.querySelector("#navbar .navbar-brand");
+    if (brand) { links.push({ href: brand.getAttribute("href"), label: "MK3 Sportz home" }); seen.add(brand.getAttribute("href")); }
+    document.querySelectorAll("#navbar .navbar-nav a.nav-link:not(.dropdown-toggle), #navbar .dropdown-menu a.dropdown-item").forEach((a) => {
+      const href = a.getAttribute("href");
+      if (!href || seen.has(href)) return;
+      seen.add(href);
+      links.push({ href, label: (a.firstChild ? a.firstChild.textContent : a.textContent).trim() }); // without the item's sub-line
+    });
+    $("#clubMenuSite").html(links.map((l) => `<a href="${esc(l.href)}" class="list-group-item list-group-item-action">${esc(l.label)}</a>`).join(""));
+    $("#clubMenuSiteGroup").toggleClass("d-none", !links.length);
+    document.body.classList.toggle("has-club-menu-site", links.length > 0);
   }
 
   $(async function () {
@@ -2038,7 +2315,7 @@
     document.addEventListener("change", (e) => {
       if (e.target.dataset.filter) {
         state.ui.filters[e.target.dataset.filter] = e.target.checked;
-        save(); render();
+        save(); rerender(e.target.id);
       }
       if (e.target.id === "pr-class") applyClassDefaults(e.target);
       if (e.target.id === "regType") {
@@ -2047,7 +2324,7 @@
         $("#regGuardian").prop("required", junior);
       }
       if (e.target.id === "pr-signup") fld(e.target.form, "capacity").disabled = !e.target.checked;
-      if (e.target.dataset.ui) { state.ui[e.target.dataset.ui] = e.target.value; save(); render(); }
+      if (e.target.dataset.ui) { state.ui[e.target.dataset.ui] = e.target.value; save(); rerender(e.target.id); }
     });
     // Keyboard support for calendar day cells
     document.addEventListener("keydown", (e) => {
@@ -2056,7 +2333,7 @@
 
     // View switch (only shown to a signed-in admin): it can switch to the member preview,
     // but the Admin view needs the server-side session — the switch can't grant access.
-    $("#roleSwitch").on("change", async function () {
+    $(".role-switch").on("change", async function () {
       const want = this.value === "admin" ? "admin" : "member";
       if (want === "admin" && !session.admin) { location.href = SIGN_IN_URL; return; }
       state.role = want;
@@ -2069,6 +2346,11 @@
       if (location.hash.startsWith("#/messages/")) go("#/messages");
       else if (location.hash.startsWith("#/admin") && want !== "admin") go("#/");
       else render();
+    });
+
+    // The club menu closes when one of its links is used (also a link to the page already open).
+    document.getElementById("clubMenu").addEventListener("click", (e) => {
+      if (e.target.closest("a[href]")) bootstrap.Offcanvas.getOrCreateInstance(e.currentTarget).hide();
     });
 
     window.addEventListener("hashchange", () => { render(); window.scrollTo(0, 0); });

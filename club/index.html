@@ -17,41 +17,91 @@
     <!-- Shared site navbar (components/navbar.html) -->
     <div id="navbar"></div>
 
-    <!-- Club bar: title, admin sign-in controls, section navigation -->
+    <!-- Club bar: title, Register button for visitors, admin controls, section navigation. It stays at
+         the top while scrolling. On phones it is one row and the sections move into the club menu. -->
     <header class="club-bar border-bottom">
-      <div class="container py-2 d-flex flex-wrap align-items-center gap-2 justify-content-between">
+      <div class="container py-2 d-flex align-items-center gap-2 justify-content-between club-bar-row">
         <a href="#/" class="club-title text-decoration-none d-flex align-items-center gap-2">
           <img id="clubLogo" class="club-logo" src="data:," alt="" width="160" height="194" hidden />
           <span><strong id="clubName"></strong> <span class="text-muted small d-none d-sm-inline" id="clubByline"></span></span>
         </a>
-        <div class="d-flex flex-wrap align-items-center gap-2" id="authControls">
-          <!-- Shown only to a signed-in admin: switch to a preview of the public site (visitors have no
-               accounts). The Admin view needs a server-side Google session, so it can't grant admin access. -->
-          <span id="viewSwitch" class="d-none d-inline-flex align-items-center gap-2">
-            <label for="roleSwitch" class="small text-muted mb-0">View</label>
-            <select id="roleSwitch" class="form-select form-select-sm" style="width: auto">
-              <option value="admin">Admin</option>
-              <option value="member">Public site (preview)</option>
-            </select>
-          </span>
-          <a href="admin-sign-in.html" id="adminSignInBtn" class="btn btn-sm btn-outline-secondary">Admin Sign In</a>
-          <button type="button" id="resetBtn" class="btn btn-sm btn-outline-secondary d-none" data-action="reset-demo" title="Reset the demo data on the server">Reset demo</button>
-          <button type="button" id="signOutBtn" class="btn btn-sm btn-outline-danger d-none" data-action="sign-out">Sign Out</button>
+        <div class="d-flex align-items-center gap-2 flex-shrink-0">
+          <!-- Admin controls (desktop; on phones they are in the club menu) -->
+          <div class="d-none d-md-flex flex-wrap align-items-center gap-2" id="authControls">
+            <!-- Shown only to a signed-in admin: switch to a preview of the public site (visitors have no
+                 accounts). The Admin view needs a server-side Google session, so it can't grant admin access. -->
+            <span id="viewSwitch" class="view-switch d-none d-inline-flex align-items-center gap-2">
+              <label for="roleSwitch" class="small text-muted mb-0">View</label>
+              <select id="roleSwitch" class="form-select form-select-sm role-switch" style="width: auto">
+                <option value="admin">Admin</option>
+                <option value="member">Public site (preview)</option>
+              </select>
+            </span>
+            <button type="button" id="resetBtn" class="btn btn-sm btn-outline-secondary reset-btn d-none" data-action="reset-demo" title="Reset the demo data on the server">Reset demo</button>
+            <button type="button" id="signOutBtn" class="btn btn-sm btn-outline-danger sign-out-btn d-none" data-action="sign-out">Sign Out</button>
+          </div>
+          <a href="#/calendar" id="clubRegisterBtn" class="btn btn-brand px-3 px-md-4 visitor-cta">Register</a>
+          <button type="button" class="btn btn-outline-secondary club-menu-btn d-md-none" data-bs-toggle="offcanvas" data-bs-target="#clubMenu" aria-controls="clubMenu" aria-label="Club menu">
+            <svg width="22" height="22" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M2.5 12a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5m0-4a.5.5 0 0 1 .5-.5h10a.5.5 0 0 1 0 1H3a.5.5 0 0 1-.5-.5"/></svg>
+          </button>
         </div>
       </div>
-      <div class="container">
+      <div class="container d-none d-md-block">
         <nav class="nav nav-underline club-nav flex-nowrap overflow-auto" aria-label="Club sections">
           <a class="nav-link" data-nav="home" href="#/">Home</a>
-          <a class="nav-link d-none" id="navAdmin" data-nav="admin" href="#/admin">Admin Dashboard</a>
+          <a class="nav-link nav-admin-link d-none" id="navAdmin" data-nav="admin" href="#/admin">Admin Dashboard</a>
           <a class="nav-link" data-nav="classes" href="#/classes">Classes</a>
           <a class="nav-link" data-nav="tournaments" href="#/tournaments">Tournaments</a>
           <a class="nav-link" data-nav="calendar" href="#/calendar">Calendar &amp; Registration</a>
           <a class="nav-link" data-nav="recognition" href="#/recognition">Player Recognition</a>
-          <a class="nav-link" data-nav="communications" href="#/announcements">Communications <span id="navUnread" class="badge rounded-pill text-bg-danger d-none"></span></a>
+          <a class="nav-link" data-nav="communications" href="#/announcements">Communications <span id="navUnread" class="badge rounded-pill text-bg-danger nav-unread d-none"></span></a>
           <a class="nav-link" data-nav="brand" href="#/brand">Logos &amp; Apparel</a>
         </nav>
       </div>
     </header>
+
+    <!-- Club menu (phones): every club section, the MK3 Sportz links and the staff sign-in link -->
+    <div class="offcanvas offcanvas-end club-menu" tabindex="-1" id="clubMenu" aria-labelledby="clubMenuTitle">
+      <div class="offcanvas-header border-bottom py-2">
+        <div class="d-flex align-items-center gap-2">
+          <img id="clubMenuLogo" class="club-menu-logo" src="data:," alt="" width="160" height="194" hidden />
+          <strong class="offcanvas-title club-menu-title" id="clubMenuTitle"></strong>
+        </div>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close menu"></button>
+      </div>
+      <div class="offcanvas-body d-flex flex-column p-0">
+        <nav class="list-group list-group-flush club-menu-sections" aria-label="Club sections">
+          <a class="list-group-item list-group-item-action py-3" data-nav="home" href="#/">Home</a>
+          <a class="list-group-item list-group-item-action py-3 nav-admin-link d-none" data-nav="admin" href="#/admin">Admin Dashboard</a>
+          <a class="list-group-item list-group-item-action py-3" data-nav="classes" href="#/classes">Classes</a>
+          <a class="list-group-item list-group-item-action py-3" data-nav="tournaments" href="#/tournaments">Tournaments</a>
+          <a class="list-group-item list-group-item-action py-3" data-nav="calendar" href="#/calendar">Calendar &amp; Registration</a>
+          <a class="list-group-item list-group-item-action py-3" data-nav="recognition" href="#/recognition">Player Recognition</a>
+          <a class="list-group-item list-group-item-action py-3" data-nav="communications" href="#/announcements">Communications <span class="badge rounded-pill text-bg-danger nav-unread d-none"></span></a>
+          <a class="list-group-item list-group-item-action py-3" data-nav="brand" href="#/brand">Logos &amp; Apparel</a>
+        </nav>
+        <div id="clubMenuSiteGroup" class="d-none">
+          <div class="px-3 pt-3 pb-1 text-uppercase small fw-semibold text-muted" id="clubMenuSiteTitle">More from MK3 Sportz</div>
+          <nav class="list-group list-group-flush small" id="clubMenuSite" aria-labelledby="clubMenuSiteTitle"></nav>
+        </div>
+        <!-- Signed-in admins: the same controls as the club bar on desktop -->
+        <div class="px-3 py-3 border-top view-switch d-none" id="clubMenuAdmin">
+          <label for="roleSwitchMenu" class="form-label small text-muted mb-1">View</label>
+          <select id="roleSwitchMenu" class="form-select role-switch mb-2">
+            <option value="admin">Admin</option>
+            <option value="member">Public site (preview)</option>
+          </select>
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-outline-secondary reset-btn d-none" data-action="reset-demo">Reset demo</button>
+            <button type="button" class="btn btn-outline-danger sign-out-btn d-none" data-action="sign-out">Sign Out</button>
+          </div>
+        </div>
+        <div class="p-3 mt-auto border-top">
+          <a href="#/calendar" class="btn btn-brand w-100 mb-3 visitor-cta">Register for a session</a>
+          <div class="text-center"><a href="admin-sign-in.html" class="small text-muted admin-sign-in-link">Staff: Admin Sign In</a></div>
+        </div>
+      </div>
+    </div>
 
     <main class="flex-grow-1">
       <!-- Home page only: full-width hero under the club bar (filled in by app.js) -->
@@ -73,6 +123,8 @@
             <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
           </div>
           <div class="modal-body" id="eventModalBody"></div>
+          <!-- Form actions that stay on screen while the form scrolls (filled in by showModal) -->
+          <div class="modal-footer flex-nowrap py-2 d-none" id="eventModalFooter"></div>
         </div>
       </div>
     </div>

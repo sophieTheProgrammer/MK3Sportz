@@ -20,6 +20,12 @@
       sub: "Where sports and fun come together!",
       darkText: false,
     },
+    // Home page guide for first-time families ("New to the academy? Start here")
+    startHere: [
+      { title: "Pick a class", text: "Compare group practices, open play and private lessons by age and level.", href: "#/classes", cta: "See all classes" },
+      { title: "Sign up", text: "Enroll monthly for group practice, or register for each open-play session. No account needed.", href: "#/calendar", cta: "Calendar and sign-up" },
+      { title: "Come and play", text: "Check the venue and what to bring. Questions? Message the staff any time.", href: "#/messages/new", cta: "Message staff" },
+    ],
     // Academy artwork (brand-originals/SD Badminton Academy → images/brand/badminton)
     brand: Core.brandKit({
       sport: "badminton", academy: "SD Badminton Academy", code: "SDBA",

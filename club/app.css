@@ -15,13 +15,56 @@
   --club-silver: #c5c8c9;
 }
 
-.club-bar { background: #fff; }
-.club-title { color: #212529; }
+/* The club bar stays at the top while the page scrolls (above the page, below menus and dialogs). */
+.club-bar { background: #fff; position: sticky; top: 0; z-index: 1030; box-shadow: 0 2px 8px rgba(0, 0, 0, .06); }
+/* The site navbar sits above it, so its Pickleball dropdown opens over the club bar. */
+#navbar { position: relative; z-index: 1031; }
+/* Keep focused fields and form messages clear of the sticky bar. */
+html { scroll-padding-top: 7.5rem; }
+.club-title { color: #212529; min-width: 0; }
 .club-logo { height: 44px; width: auto; flex: none; }
 .club-nav { scrollbar-width: none; }
 .club-nav::-webkit-scrollbar { display: none; }
 .club-nav .nav-link { white-space: nowrap; color: #495057; }
 .club-nav .nav-link.active { color: var(--club-accent-ink); border-bottom-color: var(--club-accent); }
+.club-menu-btn { width: 44px; padding-inline: 0; }
+
+/* Phones: one row (crest, name, Register, menu); every section is in the club menu. */
+@media (max-width: 767.98px) {
+  html { scroll-padding-top: 5rem; }
+  #clubName { display: block; font-size: .95rem; line-height: 1.2; }
+  /* the MK3 Sportz links are in the club menu too, so one menu button is enough */
+  .has-club-menu-site #navbar .navbar-toggler { display: none; }
+}
+
+/* Club menu (phones) */
+.offcanvas.club-menu { --bs-offcanvas-width: min(86vw, 340px); }
+.club-menu-logo { height: 40px; width: auto; flex: none; }
+.club-menu-title { font-size: .95rem; line-height: 1.2; }
+.club-menu .list-group {
+  --bs-list-group-active-bg: var(--club-soft);
+  --bs-list-group-active-color: var(--club-accent-ink);
+  --bs-list-group-active-border-color: var(--bs-list-group-border-color);
+}
+.club-menu-sections .list-group-item { border-left: 4px solid transparent; }
+.club-menu-sections .list-group-item.active { border-left-color: var(--club-accent); font-weight: 600; }
+.club-menu-sections .nav-admin-link:not(.active) { color: #6f42c1; font-weight: 600; }
+#clubMenuSite .list-group-item { padding-block: .7rem; }
+
+/* Touch-friendly buttons: at least 44 px tall (WCAG 2.5.5), label centred. */
+#app .btn, #hero .btn, .club-bar .btn, #eventModal .btn, .club-menu .btn {
+  min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+}
+.club-bar .form-select { min-height: 44px; }
+.btn-square { min-width: 44px; }
+.filter-select { min-height: 44px; width: auto; max-width: 100%; }
+.min-w-0 { min-width: 0; }
+
+/* Event dialog: 48 px fields, a larger checkbox and a footer that keeps Confirm on screen. */
+#eventModal .form-control, #eventModal .form-select { min-height: 48px; }
+#eventModal .form-check:not(.form-switch) { padding-left: 2.1em; min-height: 1.5em; }
+#eventModal .form-check:not(.form-switch) .form-check-input { width: 1.5em; height: 1.5em; margin-top: .05em; margin-left: -2.1em; }
+#eventModal .modal-footer .btn { min-height: 48px; }
 
 /* The shared footer stretches itself with an inline `width: 100vw` (for pages where it sits in
    a container). Here it's already a direct child of <body>, and 100vw counts the scrollbar, so
@@ -31,8 +74,8 @@ body > #footer > footer { width: auto !important; margin-left: 0 !important; }
 /* Home page hero: a full-width band under the club bar (outside the page container). The
    academy gradient runs edge to edge and its bottom edge fades into the white page below. */
 .hero {
-  --hero-pad: clamp(2.5rem, 6vw, 5rem);   /* space above the crest */
-  --hero-fade: clamp(3.5rem, 9vw, 7rem);  /* depth of the fade into the page */
+  --hero-pad: clamp(1.25rem, 3vw, 2.25rem);  /* space above the crest */
+  --hero-fade: clamp(2rem, 4vw, 3.25rem);    /* depth of the fade into the page */
   background:
     linear-gradient(to bottom,
       rgb(255 255 255 / 0) calc(100% - var(--hero-fade)),
@@ -73,6 +116,8 @@ body > #footer > footer { width: auto !important; margin-left: 0 !important; }
 .cal-cell.other-month { background: #f8f9fa; color: #adb5bd; }
 .cal-cell.today .cal-daynum { background: var(--club-accent); color: var(--club-on-accent); border-radius: 50%; }
 .cal-cell.selected { outline: 2px solid var(--club-accent-ink); outline-offset: -2px; }
+.cal-month-label { min-width: 9.5rem; text-align: center; white-space: nowrap; }
+@media (max-width: 575.98px) { .cal-month-label { min-width: 0; font-size: 1.1rem; } }
 .cal-daynum { font-size: .8rem; width: 1.6rem; height: 1.6rem; display: inline-flex; align-items: center; justify-content: center; }
 .cal-chip {
   display: block; width: 100%; text-align: left; border: 0; border-radius: 4px;
@@ -97,6 +142,43 @@ body > #footer > footer { width: auto !important; margin-left: 0 !important; }
 .agenda-item { border-left: 4px solid var(--club-practice); }
 .agenda-item.tournament { border-left-color: var(--club-tournament); }
 .agenda-item.cancelled { border-left-color: #adb5bd; opacity: .75; }
+/* the event name opens the event; its stretched link covers the card (the Register button sits above it) */
+.agenda-open { background: none; border: 0; padding: 0; color: inherit; font-weight: 600; text-align: left; }
+
+/* ---------- Date blocks and "Coming up" (home page) ---------- */
+.date-block { flex: none; width: 56px; text-align: center; border: 1px solid var(--club-silver); border-radius: .5rem; overflow: hidden; background: #fff; color: #212529; line-height: 1.1; }
+.date-block .m { font-size: .66rem; font-weight: 700; letter-spacing: .06em; color: #fff; padding: 3px 0 2px; background: var(--club-practice); }
+.date-block.tournament .m { background: var(--club-tournament); color: var(--club-on-tournament); }
+.date-block .d { font-size: 1.35rem; font-weight: 700; padding-top: 3px; }
+.date-block .w { font-size: .66rem; color: #6c757d; padding: 1px 0 4px; }
+.coming-row { display: flex; gap: .85rem; align-items: center; }
+
+/* ---------- "New to the academy? Start here" ---------- */
+.start-here { background: var(--club-soft); }
+.start-here .btn { --bs-btn-bg: #fff; }
+.step-num {
+  flex: none; width: 40px; height: 40px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  font-weight: 700; background: var(--club-accent); color: var(--club-on-accent);
+}
+
+/* ---------- Weekly schedule (Classes page): a week grid on wider screens, a day list on phones ---------- */
+.week-grid { display: grid; gap: .25rem .5rem; }
+.week-dow { font-size: .8rem; font-weight: 600; text-transform: uppercase; color: #6c757d; }
+.week-slot {
+  display: block; border: 1px solid #dee2e6; border-left: 4px solid var(--club-practice); border-radius: .375rem;
+  padding: .4rem .5rem; margin-bottom: .5rem; background: #fff; color: inherit; text-decoration: none; font-size: .875rem;
+}
+.week-slot:hover, .week-slot:focus-visible { background: var(--club-soft); color: inherit; }
+.week-slot .signup { color: var(--club-accent-ink); font-weight: 600; }
+@media (min-width: 768px) {
+  .week-grid { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .week-dow { border-bottom: 1px solid #dee2e6; padding-bottom: .25rem; margin-bottom: .5rem; }
+}
+@media (max-width: 767.98px) {
+  .week-day { display: grid; grid-template-columns: 2.75rem minmax(0, 1fr); gap: .5rem; align-items: start; }
+  .week-day.empty { display: none; }
+  .week-dow { padding-top: .5rem; }
+}
 
 /* ---------- Messages ---------- */
 .convo-list .list-group-item.unread { background: var(--club-soft); }

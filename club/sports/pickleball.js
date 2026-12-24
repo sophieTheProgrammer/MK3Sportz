@@ -21,6 +21,12 @@
       sub: "Where sports and fun come together!",
       darkText: false,
     },
+    // Home page guide for first-time families ("New to the academy? Start here")
+    startHere: [
+      { title: "Pick a class", text: "Compare youth and adult pickleball, open play, clinics and private lessons by age and level.", href: "#/classes", cta: "See all classes" },
+      { title: "Sign up", text: "Enroll monthly in youth or adult pickleball, or register for each open-play session or clinic. No account needed.", href: "#/calendar", cta: "Calendar and sign-up" },
+      { title: "Come and play", text: "Check the venue and what to bring. Questions? Message the staff any time.", href: "#/messages/new", cta: "Message staff" },
+    ],
     // Academy artwork (brand-originals/SD Pickleball Academy → images/brand/pickleball)
     brand: Core.brandKit({
       sport: "pickleball", academy: "SD Pickleball Academy", code: "SDPA",

@@ -123,6 +123,42 @@ function memberRoutes(store, sport) {
 
   r.get("/state", (req, res) => res.json(publicView(store.data)));
 
+  // ----- calendar files (public event details only): ?event=<id> downloads one event to add to a
+  // calendar; ?class=<id> or ?type=practice|tournament (or nothing) is a feed to subscribe to.
+  r.get("/calendar.ics", (req, res) => {
+    const data = store.data;
+    const page = `${req.protocol}://${req.get("host")}/${sport.id}/`;
+    const link = (ev) => `${page}#/${ev.type === "tournament" ? "tournaments" : "events"}/${encodeURIComponent(ev.id)}`;
+    const eventId = str(req.query.event), classId = str(req.query.class), type = str(req.query.type);
+    const notFound = (what) => res.status(404).json({ errors: [`That ${what} could not be found.`] });
+    let events, name, file;
+    if (eventId) {
+      const ev = data.events.find((e) => e.id === eventId);
+      if (!ev) return notFound("event");
+      events = [ev];
+      file = ev.title;
+    } else {
+      const since = addDays(new Date(), -30); // keep the last month so a subscribed calendar doesn't lose recent sessions
+      events = data.events.filter((e) => new Date(e.end) >= since);
+      name = sport.clubName;
+      if (classId) {
+        const cls = sport.classes.find((c) => c.id === classId);
+        if (!cls) return notFound("class");
+        events = events.filter((e) => Core.classOf(sport, e) === cls);
+        name = `${sport.clubName}: ${cls.title}`;
+      } else if (type === "practice" || type === "tournament") {
+        events = events.filter((e) => e.type === type);
+        name = `${sport.clubName}: ${type === "tournament" ? "Tournaments" : "Practices"}`;
+      }
+      file = name;
+    }
+    events.sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const slug = file.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "calendar";
+    res.set("Content-Type", "text/calendar; charset=utf-8");
+    res.set("Content-Disposition", `${eventId ? "attachment" : "inline"}; filename="${slug}.ics"`);
+    res.send(Core.icsCalendar(events, { name, link, place: (ev) => Core.eventPlace(sport, ev), timeZone: sport.timeZone || Core.TIME_ZONE }));
+  });
+
   // ----- registrations: anyone can sign up; the returned key lets this browser see / cancel it
   r.post("/registrations", handle((req) => {
     const b = req.body || {};

@@ -81,5 +81,57 @@
     };
   }
 
-  return { WHO_LABEL, registerSport, sport, classOf, eligibilityOf, regStatus, brandKit };
+  // ----- calendar export ("Add to calendar" links and the .ics feeds)
+  // Event times are stored as club-local wall-clock times ("2026-12-30T19:00"); the academies are in San Diego.
+  const TIME_ZONE = "America/Los_Angeles";
+
+  /** Minutes east of UTC for a time zone at a moment (e.g. -480 for Pacific Standard Time). */
+  function zoneOffset(ms, timeZone) {
+    const parts = {};
+    new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" })
+      .formatToParts(new Date(ms)).forEach((p) => { parts[p.type] = p.value; });
+    return Math.round((Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - ms) / 60000);
+  }
+  /** A club-local wall-clock time ("YYYY-MM-DDTHH:MM") as a real moment (Date). */
+  function zonedToUtc(local, timeZone = TIME_ZONE) {
+    const [d, t = "00:00"] = String(local).split("T");
+    const [y, mo, da] = d.split("-").map(Number);
+    const [h, mi] = t.split(":").map(Number);
+    const wall = Date.UTC(y, mo - 1, da, h, mi);
+    let utc = wall - zoneOffset(wall, timeZone) * 60000;
+    utc = wall - zoneOffset(utc, timeZone) * 60000; // second pass settles days when the clocks change
+    return new Date(utc);
+  }
+  const icsStamp = (date) => date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, ""); // 20261231T030000Z
+  const icsText = (s) => String(s ?? "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+  /** Lines longer than 75 characters continue on the next line, indented by a space (RFC 5545). */
+  const icsFold = (line) => { let out = ""; while (line.length > 74) { out += line.slice(0, 74) + "\r\n "; line = line.slice(74); } return out + line; };
+
+  /** Where an event is, for calendar apps and maps: the venue plus the club's area ("…, San Diego CA"). */
+  const eventPlace = (sportConfig, ev) => [ev.location, sportConfig && sportConfig.mapArea].filter(Boolean).join(", ");
+
+  /**
+   * An iCalendar file for events (one event to download, or a feed to subscribe to).
+   * `link(ev)` gives each event's public page and `place(ev)` its location; only public event fields are written.
+   */
+  function icsCalendar(events, { name, timeZone = TIME_ZONE, link = () => "", place = (ev) => ev.location, now = new Date() } = {}) {
+    const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MK3 Sportz//Club calendar//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+    if (name) lines.push(`X-WR-CALNAME:${icsText(name)}`, "X-PUBLISHED-TTL:PT6H");
+    for (const ev of events) {
+      const url = link(ev);
+      lines.push("BEGIN:VEVENT", `UID:${ev.id}@mk3sportz`, `DTSTAMP:${icsStamp(now)}`,
+        `DTSTART:${icsStamp(zonedToUtc(ev.start, timeZone))}`, `DTEND:${icsStamp(zonedToUtc(ev.end, timeZone))}`,
+        `SUMMARY:${icsText(ev.cancelled ? `Cancelled: ${ev.title}` : ev.title)}`);
+      const where = place(ev);
+      if (where) lines.push(`LOCATION:${icsText(where)}`);
+      const about = [ev.cancelled && ev.cancelReason ? `Cancelled: ${ev.cancelReason}` : "", ev.details || "", url ? `Details and sign-up: ${url}` : ""].filter(Boolean).join("\n\n");
+      if (about) lines.push(`DESCRIPTION:${icsText(about)}`);
+      if (url) lines.push(`URL:${url}`);
+      lines.push(`STATUS:${ev.cancelled ? "CANCELLED" : "CONFIRMED"}`, "END:VEVENT");
+    }
+    lines.push("END:VCALENDAR");
+    return lines.map(icsFold).join("\r\n") + "\r\n";
+  }
+
+  return { WHO_LABEL, registerSport, sport, classOf, eligibilityOf, regStatus, brandKit, TIME_ZONE, zonedToUtc, eventPlace, icsCalendar };
 });
