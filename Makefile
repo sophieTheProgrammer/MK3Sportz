@@ -11,7 +11,7 @@ LOG_FILE := server.log
 RUNNING = { [ -f $(PID_FILE) ] && kill -0 "$$(cat $(PID_FILE))" 2>/dev/null; }
 
 .DEFAULT_GOAL := start
-.PHONY: start stop restart status logs install env brand help
+.PHONY: start stop restart status logs install env brand test help
 
 start: node_modules .env ## Start the site in the background
 	@if $(RUNNING); then
@@ -89,6 +89,9 @@ env: .env ## Create .env from .env.example (if missing)
 
 brand: node_modules ## Rebuild brand assets from brand-originals/
 	@$(NVM) npm run build:brand
+
+test: node_modules ## Run the automated tests (no AWS account needed)
+	@$(NVM) npm test
 
 help: ## List the make targets
 	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'

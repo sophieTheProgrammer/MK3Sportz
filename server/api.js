@@ -8,6 +8,7 @@
 const crypto = require("crypto");
 const express = require("express");
 const Core = require("../club/club-core.js");
+const { StoreError } = require("./store");
 const { fmtDate, fmtShortDate, fmtTime, at, addDays } = require("./format");
 const { newKey, hashKey } = require("./migrate");
 
@@ -105,21 +106,32 @@ function findEvent(data, id, type) {
 const announcement = (authorId, { category, title, body, eventId = null }) =>
   ({ id: uid("a"), category, title, body, eventId, authorId, createdAt: isoNow() });
 
-/** Wrap a handler: JSON in, JSON out, ApiErrors become 4xx responses. */
-const handle = (fn) => (req, res) => {
+/** Answer with an error: ApiErrors and failed saves (StoreError) explain themselves; anything else is a 500. */
+function sendError(res, err) {
+  if (err instanceof ApiError) return res.status(err.status).json({ error: err.errors[0], errors: err.errors });
+  if (err instanceof StoreError) return res.status(err.status).json({ error: err.message, errors: [err.message] });
+  console.error(err);
+  res.status(500).json({ errors: ["Something went wrong on the server. Please try again."] });
+}
+
+/**
+ * Wrap a handler: JSON in, JSON out. The handler runs as one change to the store (store.transact),
+ * and the answer goes out only once that change is saved. If the handler throws or the save fails,
+ * nothing changes.
+ */
+const handler = (store) => (fn) => async (req, res) => {
   try {
-    const out = fn(req, res) || {};
+    const out = (await store.transact(() => fn(req, res))) || {};
     res.json({ ok: true, ...out });
   } catch (err) {
-    if (err instanceof ApiError) return res.status(err.status).json({ error: err.errors[0], errors: err.errors });
-    console.error(err);
-    res.status(500).json({ errors: ["Something went wrong on the server. Please try again."] });
+    sendError(res, err);
   }
 };
 
 // ---------------------------------------------------------------- public routes (no accounts)
 function memberRoutes(store, sport) {
   const r = express.Router();
+  const handle = handler(store);
 
   r.get("/state", (req, res) => res.json(publicView(store.data)));
 
@@ -304,12 +316,20 @@ function tournamentInput(b, existing, data) {
 
 function adminRoutes(store, sport) {
   const r = express.Router();
+  const handle = handler(store);
   const me = (req) => req.admin.userId;
 
   // Record the signed-in Google admin in this sport's data so posts and replies show their name.
-  r.use((req, res, next) => {
+  r.use(async (req, res, next) => {
     const a = req.admin;
-    if (!store.data.users[a.userId]) store.update((d) => { d.users[a.userId] = { id: a.userId, name: a.name, role: "admin", title: "Club Admin" }; });
+    if (store.data.users[a.userId]) return next();
+    try {
+      await store.transact(() => {
+        if (!store.data.users[a.userId]) store.update((d) => { d.users[a.userId] = { id: a.userId, name: a.name, role: "admin", title: "Club Admin" }; });
+      });
+    } catch (err) {
+      return sendError(res, err);
+    }
     next();
   });
 
